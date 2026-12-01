@@ -38,6 +38,11 @@ ul.res{list-style:none;padding:0;margin:10px 0 0}ul.res li{display:flex;gap:10px
 .cambios span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cambios span:last-child{white-space:nowrap;font-weight:600}
 .up{color:#0B6B3A}.down{color:#B42318}
 .aviso{background:#FDECEC;border:1px solid #F3B6B6;color:#8A1C1C;border-radius:12px;padding:10px 12px;font-size:13px;margin-top:12px}
+.modos{display:grid;gap:10px;margin-bottom:14px}
+.modo{display:flex;gap:12px;align-items:flex-start;margin:0;padding:12px 14px;border:1.5px solid #DDE6F3;border-radius:14px;cursor:pointer;font-weight:400}
+.modo:has(input:checked){border-color:#175CFF;background:#F1F5FF}
+.modo input{width:20px;min-height:20px;height:20px;margin:2px 0 0;accent-color:#175CFF;flex:none}
+.modo b{display:block;font-size:14px}.modo small{display:block;color:#687791;font-size:12px;line-height:1.45;margin-top:2px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -66,8 +71,12 @@ ul.res{list-style:none;padding:0;margin:10px 0 0}ul.res li{display:flex;gap:10px
 			</div>
 		</section>
 		<section class="card">
+			<div class="modos" role="radiogroup" aria-label="Qué actualizar">
+				<label class="modo"><input type="radio" name="modo" value="mios"><span><b>Solo mis productos</b><small>Precio y stock de lo que ya tienes en la tienda. No agrega productos nuevos.</small></span></label>
+				<label class="modo"><input type="radio" name="modo" value="todo"><span><b>Mis productos + nuevos del top 20</b><small>Lo mismo y además agrega los productos que entraron al top 20.</small></span></label>
+			</div>
 			<button class="btn" id="b-actualizar">Actualizar desde SoloTodo</button>
-			<p class="muted" style="margin:10px 2px 0">Lee precios y stock de todas las tiendas (5–8 minutos), revisa los productos que salieron del top 20 y agrega los nuevos del top 20. Mantén la app abierta mientras trabaja.</p>
+			<p class="muted" style="margin:10px 2px 0" id="modo-txt"></p>
 			<div id="progreso" hidden><div class="bar"><i id="barra"></i></div><div class="paso" id="paso"></div><div class="det" id="det"></div></div>
 			<div class="aviso" id="error" hidden></div>
 		</section>
@@ -150,8 +159,24 @@ ul.res{list-style:none;padding:0;margin:10px 0 0}ul.res li{display:flex;gap:10px
 		ocupado = false; $('b-actualizar').disabled = false; pantalla(false);
 	}
 
+	const TXT_MODO = {
+		mios: 'Revisa precio y stock de todos tus productos (incluidos los que salieron del top 20). Sin stock en SoloTodo = stock 0, nunca se borran. No agrega productos nuevos. Mantén la app abierta mientras trabaja.',
+		todo: 'Lee el top 20 de todas las categorías (5–8 minutos), revisa precio y stock de tus productos y agrega los nuevos del top 20. Mantén la app abierta mientras trabaja.',
+	};
+	let modo = 'mios';
+	try { modo = localStorage.getItem('tp_modo') === 'todo' ? 'todo' : 'mios'; } catch (e) {}
+	function ponerModo(m) {
+		modo = m; try { localStorage.setItem('tp_modo', m); } catch (e) {}
+		document.querySelectorAll('input[name=modo]').forEach((x) => { x.checked = x.value === m; });
+		$('modo-txt').textContent = TXT_MODO[m];
+	}
+	document.querySelectorAll('input[name=modo]').forEach((x) => x.addEventListener('change', () => { if (!ocupado) ponerModo(x.value); }));
+	ponerModo(modo);
+
 	async function actualizar() {
 		if (ocupado) return;
+		const soloMios = modo === 'mios';
+		document.querySelectorAll('input[name=modo]').forEach((x) => { x.disabled = true; });
 		ocupado = true; $('b-actualizar').disabled = true; $('error').hidden = true; $('resultado').hidden = true; $('precios').hidden = true;
 		await pantalla(true);
 		const inicio = Date.now(), res = [];
@@ -159,7 +184,13 @@ ul.res{list-style:none;padding:0;margin:10px 0 0}ul.res li{display:flex;gap:10px
 			progreso('Conectando con SoloTodo…', '', 2);
 			const { categorias } = await reintentar(() => paso('sync_inicio'));
 			let ids = [];
-			for (let c = 0; c < categorias.length; c++) {
+			if (soloMios) {
+				// Solo los productos que ya están en la tienda: no se lee el top 20.
+				progreso('Buscando tus productos…', '', 6);
+				const l = await reintentar(() => paso('listar'));
+				ids = (l.productos || []).filter((p) => p.woo).map((p) => p.sid);
+			}
+			for (let c = 0; !soloMios && c < categorias.length; c++) {
 				let total = 0; const vistos = new Set();
 				for (let pag = 1; pag <= 200; pag++) {
 					progreso('Leyendo productos', categorias[c].nombre + ' · página ' + pag, 2 + (c / categorias.length) * 38);
@@ -178,13 +209,15 @@ ul.res{list-style:none;padding:0;margin:10px 0 0}ul.res li{display:flex;gap:10px
 				await reintentar(() => paso('sync_precios', { ids: ids.slice(i, i + 40) }));
 				await dormir(400);
 			}
-			progreso('Revisando los productos que salieron del top 20…', 'Precio y stock de cada uno', 82);
+			progreso(soloMios ? 'Revisando precio y stock del resto de tus productos…' : 'Revisando los productos que salieron del top 20…', 'Precio y stock de cada uno', 82);
 			const fin = await reintentar(() => paso('sync_fin'));
-			res.push([fin.total.toLocaleString('es-CL'), 'productos leídos desde SoloTodo']);
+			res.push([fin.total.toLocaleString('es-CL'), soloMios ? 'de tus productos leídos con su precio en SoloTodo' : 'productos leídos desde SoloTodo']);
 
-			progreso('Buscando productos nuevos del top 20…', '', 86);
+			if (!soloMios) progreso('Buscando productos nuevos del top 20…', '', 86);
 			let r = await cargar();
-			if (r.nuevos.length) {
+			if (soloMios) {
+				res.push(['—', 'no se agregaron productos nuevos (elegiste "Solo mis productos")']);
+			} else if (r.nuevos.length) {
 				let creados = 0;
 				for (let k = 0; k < r.nuevos.length; k += 2) {
 					progreso('Agregando los nuevos del top 20', Math.min(k + 2, r.nuevos.length) + ' de ' + r.nuevos.length, 86 + (k / r.nuevos.length) * 12);
@@ -202,7 +235,7 @@ ul.res{list-style:none;padding:0;margin:10px 0 0}ul.res li{display:flex;gap:10px
 					if (x.tipo === 'stock') (x.items || []).forEach((it) => (/^Sin stock/.test(it.accion || '') ? sin++ : con++));
 					if (x.tipo === 'precios') pr += (x.items || []).length;
 				});
-				res.push([sin, 'quedaron sin stock (ninguna tienda los vende)'], [con, 'volvieron a tener stock'], [pr, 'precios actualizados de productos fuera del top 20']);
+				res.push([sin, 'quedaron sin stock (ninguna tienda los vende)'], [con, 'volvieron a tener stock'], [pr, soloMios ? 'precios actualizados automáticamente' : 'precios actualizados de productos fuera del top 20']);
 			} catch (e) {}
 			res.push([r.cambiar.length, 'precios sugeridos por revisar (abajo)']);
 			progreso('Listo', 'Actualización terminada.', 100);
@@ -213,6 +246,7 @@ ul.res{list-style:none;padding:0;margin:10px 0 0}ul.res li{display:flex;gap:10px
 			err('error', 'Se detuvo: ' + e.message + '. Puedes volver a tocar "Actualizar"; empieza de nuevo sin problema.');
 		}
 		ocupado = false; $('b-actualizar').disabled = false; pantalla(false);
+		document.querySelectorAll('input[name=modo]').forEach((x) => { x.disabled = false; });
 	}
 
 	async function conectar() {
