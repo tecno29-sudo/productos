@@ -65,7 +65,7 @@ ul.res{list-style:none;padding:0;margin:10px 0 0}ul.res li{display:flex;gap:10px
 			<div class="label">Última actualización</div>
 			<div class="big" id="ultima">—</div>
 			<div class="stats">
-				<div class="stat"><b id="s-total">—</b><span>productos leídos</span></div>
+				<div class="stat"><b id="s-total">—</b><span>productos en tu tienda</span></div>
 				<div class="stat"><b id="s-cambiar">—</b><span>precios por cambiar</span></div>
 				<div class="stat"><b id="s-nuevos">—</b><span>nuevos del top 20</span></div>
 			</div>
@@ -121,7 +121,7 @@ ul.res{list-style:none;padding:0;margin:10px 0 0}ul.res li{display:flex;gap:10px
 	async function cargar() {
 		resumen = await api('resumen');
 		$('ultima').textContent = fecha(resumen.ultima);
-		$('s-total').textContent = resumen.total.toLocaleString('es-CL');
+		$('s-total').textContent = (resumen.en_tienda ?? resumen.total).toLocaleString('es-CL');
 		$('s-cambiar').textContent = resumen.cambiar.length;
 		$('s-nuevos').textContent = resumen.nuevos.length;
 		$('quien').textContent = 'Conectado como ' + resumen.usuario + ' · ' + cfg.url.replace(/^https?:\/\//, '');
@@ -211,7 +211,15 @@ ul.res{list-style:none;padding:0;margin:10px 0 0}ul.res li{display:flex;gap:10px
 			}
 			progreso(soloMios ? 'Revisando precio y stock del resto de tus productos…' : 'Revisando los productos que salieron del top 20…', 'Precio y stock de cada uno', 82);
 			const fin = await reintentar(() => paso('sync_fin'));
-			res.push([fin.total.toLocaleString('es-CL'), soloMios ? 'de tus productos leídos con su precio en SoloTodo' : 'productos leídos desde SoloTodo']);
+			// Tus productos que no están en esa lectura (p. ej. salieron del top 20): de a 120, con avance visible.
+			let off = 0, fuera = 0, pr = 0, st = 0, vueltas = 0;
+			do {
+				const sg = await reintentar(() => api('seguimiento', 'POST', { offset: off }));
+				fuera = sg.fuera_de_la_app || 0; pr += sg.precios || 0; st += sg.stock || 0;
+				off = sg.siguiente;
+				progreso('Revisando precio y stock de tus productos', Math.min(off ?? fuera, fuera).toLocaleString('es-CL') + ' de ' + fuera.toLocaleString('es-CL'), 82 + (fuera ? Math.min(off ?? fuera, fuera) / fuera : 1) * 4);
+			} while (off != null && ++vueltas < 200);
+			res.push([(fin.total + fuera).toLocaleString('es-CL'), 'de tus productos revisados en SoloTodo']);
 
 			if (!soloMios) progreso('Buscando productos nuevos del top 20…', '', 86);
 			let r = await cargar();
@@ -229,14 +237,14 @@ ul.res{list-style:none;padding:0;margin:10px 0 0}ul.res li{display:flex;gap:10px
 			} else res.push([0, 'productos nuevos en el top 20']);
 
 			try {
-				const h = await paso('historial'); let sin = 0, con = 0, pr = 0;
+				const h = await paso('historial'); let sin = 0, con = 0;
 				(h || []).forEach((x) => {
 					const t = new Date(String(x.fecha).replace(' ', 'T')).getTime(); if (!(t >= inicio - 60000)) return;
 					if (x.tipo === 'stock') (x.items || []).forEach((it) => (/^Sin stock/.test(it.accion || '') ? sin++ : con++));
-					if (x.tipo === 'precios') pr += (x.items || []).length;
 				});
-				res.push([sin, 'quedaron sin stock (ninguna tienda los vende)'], [con, 'volvieron a tener stock'], [pr, soloMios ? 'precios actualizados automáticamente' : 'precios actualizados de productos fuera del top 20']);
+				res.push([sin, 'quedaron sin stock (ninguna tienda los vende)'], [con, 'volvieron a tener stock']);
 			} catch (e) {}
+			res.push([pr, 'precios actualizados automáticamente (productos fuera del top 20)']);
 			res.push([r.cambiar.length, 'precios sugeridos por revisar (abajo)']);
 			progreso('Listo', 'Actualización terminada.', 100);
 			$('lista-res').innerHTML = res.map((x) => '<li><span class="n">' + x[0] + '</span><span>' + x[1] + '</span></li>').join('');

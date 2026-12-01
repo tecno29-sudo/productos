@@ -1,5 +1,5 @@
 // Guarda la app para que abra rápido; los datos siempre se piden a la tienda.
-const C = 'tecnopulse-v2', ARCH = ['./', './index.html', './manifest.json', './icono-192.png', './icono-512.png'];
+const C = 'tecnopulse-v3', ARCH = ['./', './index.html', './manifest.json', './icono-192.png', './icono-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(C).then((c) => c.addAll(ARCH))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x !== C).map((x) => caches.delete(x))))); self.clients.claim(); });
 self.addEventListener('fetch', (e) => {
