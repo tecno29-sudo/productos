@@ -21,7 +21,8 @@ header button{background:none;border:1px solid #2A3E66;color:#AFC0E0;font:inheri
 main{padding:18px 16px calc(28px + env(safe-area-inset-bottom));max-width:560px;margin:0 auto}
 .card{background:#fff;border:1px solid #DDE6F3;border-radius:18px;padding:18px;margin-bottom:14px}
 .label{font-size:11px;font-weight:700;letter-spacing:.12em;color:#175CFF;text-transform:uppercase}
-.big{font-size:15px;font-weight:600;margin-top:6px}.muted{color:#687791;font-size:13px;line-height:1.5}
+.big{font-size:15px;font-weight:600;margin-top:6px}
+.sinc{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px}.btn-sinc{border:1px solid #C9D6F2;background:#fff;color:#1E5EFF;border-radius:10px;padding:7px 12px;font-weight:600;font-size:13px;font-family:inherit;cursor:pointer}.btn-sinc:disabled{opacity:.5}.muted{color:#687791;font-size:13px;line-height:1.5}
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}
 .stat{background:#F8FBFF;border:1px solid #DDE6F3;border-radius:14px;padding:10px;text-align:center}
 .stat b{display:block;font-size:20px;font-weight:800}.stat span{font-size:11px;color:#687791;line-height:1.3;display:block}
@@ -69,6 +70,7 @@ ul.res{list-style:none;padding:0;margin:10px 0 0}ul.res li{display:flex;gap:10px
 				<div class="stat"><b id="s-cambiar">—</b><span>precios por cambiar</span></div>
 				<div class="stat"><b id="s-nuevos">—</b><span>nuevos del top 20</span></div>
 			</div>
+			<div class="sinc"><span class="muted" id="sinc">Sincronizado con el panel de WordPress</span><button class="btn-sinc" id="b-sinc" type="button">Sincronizar</button></div>
 		</section>
 		<section class="card">
 			<div class="modos" role="radiogroup" aria-label="Qué actualizar">
@@ -96,7 +98,7 @@ ul.res{list-style:none;padding:0;margin:10px 0 0}ul.res li{display:flex;gap:10px
 	const $ = (id) => document.getElementById(id);
 	const peso = (n) => '$' + Math.round(n).toLocaleString('es-CL');
 	const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
-	let cfg = null, ocupado = false, wake = null, resumen = null;
+	let cfg = null, ocupado = false, wake = null, resumen = null, firma = null;
 	try { cfg = JSON.parse(localStorage.getItem('tp_cfg') || 'null'); } catch (e) {}
 
 	async function api(ruta, metodo, cuerpo) {
@@ -126,8 +128,25 @@ ul.res{list-style:none;padding:0;margin:10px 0 0}ul.res li{display:flex;gap:10px
 		$('s-nuevos').textContent = resumen.nuevos.length;
 		$('quien').textContent = 'Conectado como ' + resumen.usuario + ' · ' + cfg.url.replace(/^https?:\/\//, '');
 		mostrarPrecios();
+		try { firma = (await api('firma')).firma || null; } catch (e) { firma = null; }
+		$('sinc').textContent = 'Sincronizado con el panel de WordPress · ' + new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
 		return resumen;
 	}
+
+	// Sincronía con el panel de WordPress: si allá cambió algo (actualización, precios, productos nuevos), aquí se recarga solo.
+	async function sincronizar(forzar) {
+		if (ocupado || !cfg) return;
+		if (!forzar && (document.hidden || !firma)) return;
+		try {
+			if (!forzar) { const f = await api('firma'); if (!f.firma || f.firma === firma) return; }
+			$('b-sinc').disabled = true;
+			await cargar();
+			if (!forzar) $('sinc').textContent = 'Hubo cambios en el panel de WordPress: datos sincronizados · ' + new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+		} catch (e) { if (forzar) err('error', 'No se pudo sincronizar: ' + e.message); }
+		$('b-sinc').disabled = false;
+	}
+	setInterval(() => sincronizar(false), 60000);
+	document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sincronizar(false); });
 
 	function mostrarPrecios() {
 		const l = resumen.cambiar;
@@ -274,6 +293,7 @@ ul.res{list-style:none;padding:0;margin:10px 0 0}ul.res li{display:flex;gap:10px
 
 	$('b-conectar').onclick = conectar;
 	$('b-actualizar').onclick = actualizar;
+	$('b-sinc').onclick = () => sincronizar(true);
 	$('b-aplicar').onclick = aplicar;
 	$('b-salir').onclick = () => { if (confirm('¿Desconectar este teléfono de la tienda?')) { localStorage.removeItem('tp_cfg'); cfg = null; mostrar(); } };
 	window.addEventListener('beforeunload', (e) => { if (ocupado) { e.preventDefault(); e.returnValue = ''; } });
